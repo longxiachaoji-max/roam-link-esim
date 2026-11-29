@@ -22,6 +22,7 @@ export const ADMIN_NAVIGATION_ITEMS: AdminNavigationItem[] = [
   { id: 'barcode-orders', name: '超商付款訂單', href: '/admin/barcode-orders' },
   { id: 'analytics', name: '流量統計', href: '/admin/analytics' },
   { id: 'resource-monitor', name: '資源監控', href: '/admin/resource-monitor' },
+  { id: 'site-links', name: '站內連結', href: '/admin/site-links' },
   { id: 'orders', name: '訂單管理', href: '/admin/orders' },
   { id: 'reviews', name: '商品評論', href: '/admin/reviews' },
   { id: 'products', name: '商品管理', href: '/admin/products' },
@@ -43,7 +44,7 @@ export const DEFAULT_ADMIN_NAVIGATION: AdminNavigationConfig = {
     {
       id: 'overview',
       name: '總覽',
-      itemIds: ['dashboard', 'analytics', 'resource-monitor']
+      itemIds: ['dashboard', 'analytics', 'resource-monitor', 'site-links']
     },
     {
       id: 'members',
