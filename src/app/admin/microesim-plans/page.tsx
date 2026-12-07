@@ -1,6 +1,7 @@
 'use client';
 
 import { adminFetch } from '@/lib/admin-fetch';
+import { MICROESIM_COUNTRY_OPTIONS } from '@/lib/microesim-countries';
 import { isLocalCarrierPlanName } from '@/lib/product-carriers';
 import { compareEsimPlanOrder } from '@/lib/esim-plan-sort';
 import { getMicroesimPlanSpeedTier } from '@/lib/microesim-plan-group';
@@ -45,6 +46,8 @@ type SupplierPlan = {
 type CountryOption = {
   code: string;
   name: string;
+  flag?: string;
+  region?: string;
 };
 
 type SyncResult = {
@@ -63,32 +66,7 @@ type SyncResult = {
 
 const countryOptions: CountryOption[] = [
   { code: 'MULTI', name: '多國/區域' },
-  { code: 'KR', name: '韓國' },
-  { code: 'JP', name: '日本' },
-  { code: 'TH', name: '泰國' },
-  { code: 'VN', name: '越南' },
-  { code: 'SG', name: '新加坡' },
-  { code: 'MY', name: '馬來西亞' },
-  { code: 'CN', name: '中國' },
-  { code: 'HK', name: '香港' },
-  { code: 'MO', name: '澳門' },
-  { code: 'TW', name: '台灣' },
-  { code: 'US', name: '美國' },
-  { code: 'CA', name: '加拿大' },
-  { code: 'GB', name: '英國' },
-  { code: 'FR', name: '法國' },
-  { code: 'DE', name: '德國' },
-  { code: 'IT', name: '義大利' },
-  { code: 'ES', name: '西班牙' },
-  { code: 'NL', name: '荷蘭' },
-  { code: 'CH', name: '瑞士' },
-  { code: 'TR', name: '土耳其' },
-  { code: 'AU', name: '澳洲' },
-  { code: 'NZ', name: '紐西蘭' },
-  { code: 'ID', name: '印尼' },
-  { code: 'PH', name: '菲律賓' },
-  { code: 'IN', name: '印度' },
-  { code: 'KH', name: '柬埔寨' }
+  ...MICROESIM_COUNTRY_OPTIONS.map(country => ({ code: country.code, name: country.name, flag: country.flag, region: country.region }))
 ];
 
 type SortField = 'default' | 'name' | 'supplierName' | 'carrier' | 'cost' | 'suggestedPrice' | 'note' | 'flags';
@@ -655,7 +633,7 @@ export default function MicroesimPlansPage() {
               className="mt-1 w-full rounded-md border border-white/15 bg-black/30 px-3 py-2 text-sm text-white"
             >
               {countryOptions.map(country => (
-                <option key={country.code} value={country.code} className="text-black">{country.name}</option>
+                <option key={country.code} value={country.code} className="text-black">{country.flag ? `${country.flag} ${country.name}${country.region ? `（${country.region}）` : ''}` : country.name}</option>
               ))}
             </select>
           </label>

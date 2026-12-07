@@ -1,3 +1,5 @@
+import { MICROESIM_COUNTRY_OPTIONS } from './microesim-countries';
+
 const COUNTRY_MAP: Record<string, { flag: string; region: string }> = {
   '日本': { flag: '🇯🇵', region: '亞洲' },
   '韓國': { flag: '🇰🇷', region: '亞洲' },
@@ -29,5 +31,8 @@ const COUNTRY_MAP: Record<string, { flag: string; region: string }> = {
 };
 
 export function getEsimCountryInfo(country: string) {
-  return COUNTRY_MAP[country] || { flag: '🌍', region: '其他' };
+  const known = COUNTRY_MAP[country];
+  if (known) return known;
+  const option = MICROESIM_COUNTRY_OPTIONS.find(item => item.name === country);
+  return option ? { flag: option.flag, region: option.region } : { flag: '🌍', region: '其他' };
 }

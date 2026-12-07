@@ -67,42 +67,11 @@ export interface MicroesimPlan {
   special_desc?: string;
 }
 
-export interface MicroesimCountryOption {
-  code: string;
-  name: string;
-  aliases: string[];
-}
+import { MICROESIM_COUNTRY_OPTIONS, nameHasAlias, type MicroesimCountryOption } from './microesim-countries';
 
-export const MICROESIM_COUNTRY_OPTIONS: MicroesimCountryOption[] = [
-  { code: 'KR', name: '韓國', aliases: ['korea', 'southkorea', 'south korea'] },
-  { code: 'JP', name: '日本', aliases: ['japan'] },
-  { code: 'TH', name: '泰國', aliases: ['thailand'] },
-  { code: 'VN', name: '越南', aliases: ['vietnam'] },
-  { code: 'SG', name: '新加坡', aliases: ['singapore'] },
-  { code: 'MY', name: '馬來西亞', aliases: ['malaysia'] },
-  { code: 'CN', name: '中國', aliases: ['china'] },
-  { code: 'HK', name: '香港', aliases: ['hongkong', 'hong kong'] },
-  { code: 'MO', name: '澳門', aliases: ['macau', 'macao'] },
-  { code: 'TW', name: '台灣', aliases: ['taiwan'] },
-  { code: 'US', name: '美國', aliases: ['usa', 'united states', 'america'] },
-  { code: 'CA', name: '加拿大', aliases: ['canada'] },
-  { code: 'GB', name: '英國', aliases: ['uk', 'united kingdom', 'britain'] },
-  { code: 'FR', name: '法國', aliases: ['france'] },
-  { code: 'DE', name: '德國', aliases: ['germany'] },
-  { code: 'IT', name: '義大利', aliases: ['italy'] },
-  { code: 'ES', name: '西班牙', aliases: ['spain'] },
-  { code: 'NL', name: '荷蘭', aliases: ['netherlands', 'holland'] },
-  { code: 'CH', name: '瑞士', aliases: ['switzerland'] },
-  { code: 'TR', name: '土耳其', aliases: ['turkey', 'turkiye'] },
-  { code: 'AU', name: '澳洲', aliases: ['australia'] },
-  { code: 'NZ', name: '紐西蘭', aliases: ['new zealand', 'newzealand'] },
-  { code: 'ID', name: '印尼', aliases: ['indonesia'] },
-  { code: 'PH', name: '菲律賓', aliases: ['philippines'] },
-  { code: 'IN', name: '印度', aliases: ['india'] },
-  { code: 'KH', name: '柬埔寨', aliases: ['cambodia'] }
-];
+export { MICROESIM_COUNTRY_OPTIONS, type MicroesimCountryOption };
 
-export const MICROESIM_REGION_OPTION: MicroesimCountryOption = {
+export const MICROESIM_REGION_OPTION: Pick<MicroesimCountryOption, 'code' | 'name' | 'aliases'> = {
   code: 'MULTI',
   name: '多國/區域',
   aliases: ['multi', 'regional', 'region', 'asia', 'europe', 'global']
@@ -276,7 +245,7 @@ function getCountryOption(countryCode: string) {
   return MICROESIM_COUNTRY_OPTIONS.find(country => country.code === normalized) || MICROESIM_COUNTRY_OPTIONS[0];
 }
 
-function isCountryPlan(plan: MicroesimPlan, country: MicroesimCountryOption) {
+function isCountryPlan(plan: MicroesimPlan, country: Pick<MicroesimCountryOption, 'code' | 'aliases'>) {
   const haystack = [
     plan.code,
     plan.channel_dataplan_name,
@@ -286,7 +255,7 @@ function isCountryPlan(plan: MicroesimPlan, country: MicroesimCountryOption) {
 
   return new RegExp(`\\b${code}\\b`).test(haystack)
     || haystack.includes(`${code}:`)
-    || country.aliases.some(alias => haystack.includes(alias));
+    || country.aliases.some(alias => nameHasAlias(haystack, alias));
 }
 
 function getPlanCountryCodes(plan: MicroesimPlan) {
