@@ -158,11 +158,16 @@ const getPaymentMethodLabel = (method: string | null) => {
   return method || '-';
 };
 
+// 已取消、逾期、付款失敗或已退款的訂單不應再配發 eSIM
+const isOrderClosedForFulfillment = (order: { order_status: string; payment_status: string | null }) =>
+  order.order_status === 'CANCELLED' || ['EXPIRED', 'FAILED', 'REFUNDED'].includes(order.payment_status || '');
+
 const getPaymentStatusLabel = (status: string | null) => {
   if (status === 'PAID') return '已付款';
   if (status === 'PENDING') return '等待付款';
   if (status === 'REFUNDED') return '已退款';
   if (status === 'FAILED') return '付款失敗';
+  if (status === 'EXPIRED') return '逾期未付款';
   return status || '-';
 };
 
@@ -1015,6 +1020,8 @@ export default function OrdersPage() {
                             <p className="break-all"><span className="text-white/30">啟用碼：</span>{item.e_sim_inventory.activation_code || '-'}</p>
                             {renderEsimUsage(item)}
                           </div>
+                        ) : isOrderClosedForFulfillment(order) ? (
+                          <p className="mt-3 border-l-2 border-white/15 pl-3 text-xs text-white/40">訂單{order.order_status === 'CANCELLED' ? '已取消' : '未付款'}，不需配發 eSIM</p>
                         ) : (
                           <div className="mt-3 border-l-2 border-yellow-400/40 pl-3">
                             <p className="mb-2 text-xs text-yellow-100/70">尚未配發 eSIM，會員中心會顯示處理中</p>
