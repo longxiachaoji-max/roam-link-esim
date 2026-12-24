@@ -133,11 +133,16 @@ export default function SupplierTopupsPage() {
               <p className="mt-1 text-xl font-bold text-emerald-100">
                 {formatUsd(toUsd(Number(micro.microBalance.balance), micro.microBalance.currency))}
               </p>
+              {summary?.costRate ? (
+                <p className={`text-base font-bold ${toUsd(Number(micro.microBalance.balance), micro.microBalance.currency) * summary.costRate < 2000 ? 'text-red-300' : 'text-emerald-100/90'}`}>
+                  ≈ {formatTwd(toUsd(Number(micro.microBalance.balance), micro.microBalance.currency) * summary.costRate)}
+                </p>
+              ) : null}
               {micro.microBalance.currency !== 'USD' && (
                 <p className="text-sm text-emerald-100/70">{micro.microBalance.currency === 'HKD' ? 'HK$' : `${micro.microBalance.currency} `}{Number(micro.microBalance.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
               )}
               <p className="mt-1 text-[11px] text-emerald-200/50">
-                即時查詢 MicroEsim{micro.microBalance.currency === 'HKD' && `・1 美金 = ${hkdPerUsd.toFixed(3)} 港幣${micro.hkdPerUsdLive ? '' : '（估計）'}`}
+                即時查詢 MicroEsim{micro.microBalance.currency === 'HKD' && `・1 美金 = ${hkdPerUsd.toFixed(3)} 港幣${micro.hkdPerUsdLive ? '' : '（估計）'}`}{summary?.costRate ? `・台幣以成本匯率 ${summary.costRate.toFixed(2)} 換算，低於 NT$2,000 會通知` : ''}
               </p>
             </>
           ) : (

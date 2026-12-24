@@ -1,6 +1,7 @@
 import { after, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { refreshAllActiveUsage } from '@/lib/esim-usage-snapshots';
+import { checkSupplierBalanceAndAlert } from '@/lib/supplier-balance-alert';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -35,6 +36,12 @@ export async function GET(request: Request) {
       console.log('eSIM usage cron:', JSON.stringify(result));
     } catch (error) {
       console.error('eSIM usage cron failed:', error);
+    }
+    try {
+      const balance = await checkSupplierBalanceAndAlert(supabase);
+      console.log('Supplier balance check:', JSON.stringify(balance));
+    } catch (error) {
+      console.error('Supplier balance check failed:', error);
     }
   });
   return NextResponse.json({ ok: true, started: true }, { headers: { 'Cache-Control': 'no-store' } });
