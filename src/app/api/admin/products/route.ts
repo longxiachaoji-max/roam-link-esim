@@ -1,3 +1,5 @@
+import { getProductIdsWithOrders } from '@/lib/products-with-orders';
+import { delistProducts } from '@/lib/microesim-discontinued';
 import { fetchAllRows } from '@/lib/fetch-all-rows';
 import { NextResponse } from 'next/server';
 import { adminApiGuard } from '@/lib/server-auth';
@@ -216,6 +218,12 @@ export async function DELETE(request: Request) {
 
     if (!id) {
       return NextResponse.json({ error: '缺少 ID' }, { status: 400 });
+    }
+
+    // 賣出過的商品改為下架，保留會員的訂單與使用紀錄
+    if ((await getProductIdsWithOrders(supabase, [id])).has(id)) {
+      await delistProducts(supabase, [id]);
+      return NextResponse.json({ success: true, delisted: 1, warning: '這個商品有會員訂單，已改為下架並保留，會員仍看得到紀錄' });
     }
 
     const { data: inventoryData } = await supabase

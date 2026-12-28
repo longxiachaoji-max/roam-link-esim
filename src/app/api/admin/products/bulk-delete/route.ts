@@ -1,3 +1,5 @@
+import { getProductIdsWithOrders } from '@/lib/products-with-orders';
+import { delistProducts } from '@/lib/microesim-discontinued';
 import { NextResponse } from 'next/server';
 import { adminApiGuard } from '@/lib/server-auth';
 import { createClient } from '@supabase/supabase-js';
@@ -13,12 +15,21 @@ export async function POST(request: Request) {
   if (denied) return denied;
   try {
     const { ids } = await request.json();
-    const productIds = Array.isArray(ids)
+    const requestedIds: string[] = Array.isArray(ids)
       ? Array.from(new Set(ids.map(id => String(id || '').trim()).filter(Boolean)))
       : [];
 
-    if (productIds.length === 0) {
+    if (requestedIds.length === 0) {
       return NextResponse.json({ error: '沒有選擇商品' }, { status: 400 });
+    }
+
+    // 賣出過的商品改為下架，保留會員的訂單與使用紀錄
+    const soldIds = await getProductIdsWithOrders(supabase, requestedIds);
+    const delisted = soldIds.size ? await delistProducts(supabase, [...soldIds]) : 0;
+    const productIds = requestedIds.filter(id => !soldIds.has(id));
+    const delistedNote = delisted ? `${delisted} 筆有會員訂單，已改為下架並保留紀錄` : '';
+    if (productIds.length === 0) {
+      return NextResponse.json({ success: true, deleted: 0, delisted, warning: delistedNote });
     }
 
     const { data: inventoryData, error: inventoryError } = await supabase
@@ -65,7 +76,8 @@ export async function POST(request: Request) {
       success: true,
       deleted: productIds.length,
       deletedInventoryCount: inventoryIds.length,
-      warning: inventoryIds.length > 0 ? `已連帶刪除 ${inventoryIds.length} 筆庫存` : undefined
+      delisted,
+      warning: [delistedNote, inventoryIds.length > 0 ? `已連帶刪除 ${inventoryIds.length} 筆庫存` : ''].filter(Boolean).join('，') || undefined
     });
   } catch (error) {
     return NextResponse.json({

@@ -2,9 +2,11 @@
 
 import { adminFetch } from '@/lib/admin-fetch';
 import { compareEsimPlanOrder } from '@/lib/esim-plan-sort';
+import { getEsimCountryInfo } from '@/lib/esim-country-info';
+import { MICROESIM_COUNTRY_OPTIONS } from '@/lib/microesim-countries';
 
 import { useState, useEffect, useRef } from 'react';
-import { CheckSquare, ChevronDown, ChevronUp, ClipboardList, GripVertical, Plus, RefreshCw, Replace, RotateCcw, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
+import { CheckSquare, ChevronDown, ChevronUp, ClipboardList, EyeOff, GripVertical, PackageX, Plus, RefreshCw, Replace, RotateCcw, Search, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
 
 interface Product {
   id: string;
@@ -26,12 +28,17 @@ interface Product {
   stock: { available: number; total: number };
 }
 
-const COMMON_COUNTRIES = [
-  '日本', '韓國', '泰國', '越南', '新加坡', '馬來西亞', '中國', '香港',
-  '美國', '加拿大',
-  '法國', '英國', '德國', '義大利',
-  '澳洲', '紐西蘭'
-];
+const COMMON_COUNTRIES = MICROESIM_COUNTRY_OPTIONS.map(option => option.name);
+
+type StatusFilter = 'active' | 'inactive' | 'all';
+
+type DiscontinuedCheck = {
+  error?: string;
+  scanned?: number;
+  checked?: number;
+  discontinued?: { id: string; name: string; country: string }[];
+  delisted?: number;
+};
 
 type QuickDraft = {
   name: string;
@@ -64,6 +71,7 @@ type SortResult = {
 
 type BulkDeleteResult = {
   error?: string;
+  message?: string;
   deleted?: number;
   warning?: string;
 };
@@ -182,6 +190,12 @@ export default function ProductsPage() {
   const [inlineEditResult, setInlineEditResult] = useState<InlineEditResult | null>(null);
   const [isSyncingCosts, setIsSyncingCosts] = useState(false);
   const [syncCostResult, setSyncCostResult] = useState<SyncCostResult | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
+  const [countryFilter, setCountryFilter] = useState('');
+  const [searchText, setSearchText] = useState('');
+  const [isCheckingDiscontinued, setIsCheckingDiscontinued] = useState(false);
+  const [isDelisting, setIsDelisting] = useState(false);
+  const [discontinuedCheck, setDiscontinuedCheck] = useState<DiscontinuedCheck | null>(null);
 
   const splitList = (value: string) => value
     .split(/[,，\n]/)
@@ -409,6 +423,64 @@ export default function ProductsPage() {
       setSyncCostResult({ error: err instanceof Error ? err.message : '同步成本失敗' });
     } finally {
       setIsSyncingCosts(false);
+    }
+  };
+
+  const handleCheckDiscontinued = async () => {
+    if (isCheckingDiscontinued) return;
+    setIsCheckingDiscontinued(true);
+    setDiscontinuedCheck(null);
+    try {
+      const res = await adminFetch('/api/admin/microesim/discontinued');
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error || '檢查失敗');
+      setDiscontinuedCheck(json);
+    } catch (err) {
+      setDiscontinuedCheck({ error: err instanceof Error ? err.message : '檢查失敗' });
+    } finally {
+      setIsCheckingDiscontinued(false);
+    }
+  };
+
+  const delistByIds = async (ids: string[]) => {
+    const res = await adminFetch('/api/admin/products/bulk-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids })
+    });
+    const json = await res.json();
+    if (!res.ok || json.error) throw new Error(json.error || '下架失敗');
+    await fetchProducts();
+    return Number(json.delisted || 0);
+  };
+
+  const handleDelistDiscontinued = async () => {
+    const ids = (discontinuedCheck?.discontinued || []).map(product => product.id);
+    if (isDelisting || ids.length === 0) return;
+    setIsDelisting(true);
+    try {
+      setDiscontinuedCheck({ delisted: await delistByIds(ids) });
+    } catch (err) {
+      setDiscontinuedCheck({ error: err instanceof Error ? err.message : '下架失敗' });
+    } finally {
+      setIsDelisting(false);
+    }
+  };
+
+  const handleBulkDelist = async () => {
+    const ids = selectedProducts.filter(product => product.is_active).map(product => product.id);
+    if (isDelisting || ids.length === 0) return;
+    if (!confirm(`即將下架 ${ids.length} 個商品，前台不再販售，會員訂單紀錄會保留。是否確認？`)) return;
+    setIsDelisting(true);
+    setBulkDeleteResult(null);
+    try {
+      const count = await delistByIds(ids);
+      setBulkDeleteResult({ message: `已下架 ${count} 筆商品` });
+      setSelectedProductIds(new Set());
+    } catch (err) {
+      setBulkDeleteResult({ error: err instanceof Error ? err.message : '下架失敗' });
+    } finally {
+      setIsDelisting(false);
     }
   };
 
@@ -646,7 +718,7 @@ export default function ProductsPage() {
 
   const selectAllProducts = () => {
     setBulkDeleteResult(null);
-    setSelectedProductIds(new Set(products.map(product => product.id)));
+    setSelectedProductIds(new Set(visibleProducts.map(product => product.id)));
   };
 
   const clearSelectedProducts = () => {
@@ -658,7 +730,7 @@ export default function ProductsPage() {
     if (isBulkDeleting || selectedProducts.length === 0) return;
     const previewNames = selectedProducts.slice(0, 5).map(product => product.name).join('\n');
     const extraCount = selectedProducts.length > 5 ? `\n...另 ${selectedProducts.length - 5} 筆` : '';
-    if (!confirm(`即將刪除 ${selectedProducts.length} 個商品：\n${previewNames}${extraCount}\n\n是否確認？`)) return;
+    if (!confirm(`即將刪除 ${selectedProducts.length} 個商品：\n${previewNames}${extraCount}\n\n有會員訂單的商品會改為下架，紀錄不會消失。是否確認？`)) return;
 
     setIsBulkDeleting(true);
     setBulkDeleteResult(null);
@@ -736,6 +808,28 @@ export default function ProductsPage() {
   const activeProducts = products.filter(p => p.is_active).length;
   const inactiveProducts = products.filter(p => !p.is_active).length;
   const countryOptions = Array.from(new Set([...COMMON_COUNTRIES, ...products.map(p => p.country)])).filter(Boolean);
+  const searchKeywords = searchText.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matchingProducts = products.filter(product => {
+    if (statusFilter !== 'all' && product.is_active !== (statusFilter === 'active')) return false;
+    if (!searchKeywords.length) return true;
+    const text = [product.country, product.name, product.data_amount, product.carrier_names, product.supplier_plan_name, product.supplier_plan_id]
+      .filter(Boolean).join(' ').toLowerCase();
+    return searchKeywords.every(keyword => {
+      const days = keyword.match(/^(\d+)[天日]$/);
+      return days ? product.validity_days === Number(days[1]) : text.includes(keyword);
+    });
+  });
+  const countryCounts = new Map<string, number>();
+  for (const product of products) if (!countryCounts.has(product.country)) countryCounts.set(product.country, 0);
+  for (const product of matchingProducts) countryCounts.set(product.country, (countryCounts.get(product.country) || 0) + 1);
+  const countryChips = [...countryCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant'));
+  const visibleProducts = countryFilter ? matchingProducts.filter(product => product.country === countryFilter) : matchingProducts;
+  const isGroupOpen = (country: string) => Boolean(countryFilter || searchKeywords.length) || !collapsedGroups.has(country);
+  // 換篩選條件時清掉勾選，避免誤動到畫面上看不到的商品
+  const changeFilter = (apply: () => void) => {
+    setSelectedProductIds(new Set());
+    apply();
+  };
   const duplicateNameCounts = products.reduce<Record<string, number>>((counts, product) => {
     counts[product.name] = (counts[product.name] || 0) + 1;
     return counts;
@@ -1007,61 +1101,80 @@ export default function ProductsPage() {
 
   return (
     <div>
-      <div className="flex justify-between items-center mb-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold text-white">商品管理</h1>
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex gap-2">
           <button
+            type="button"
             onClick={toggleSelectionMode}
-            className={`${isSelectionMode ? 'bg-red-500/90 text-white hover:bg-red-500' : 'bg-white/10 text-white hover:bg-white/20'} px-4 py-2 rounded-lg text-sm font-bold transition-colors flex items-center gap-2`}
+            className={`${isSelectionMode ? 'bg-red-500/90 hover:bg-red-500' : 'bg-white/10 hover:bg-white/20'} inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold text-white transition-colors`}
           >
             <CheckSquare className="h-4 w-4" />
             {isSelectionMode ? '結束編輯' : '編輯模式'}
           </button>
           <button
-            onClick={() => { setQuickForm(QUICK_DEFAULTS); setQuickResult(null); setIsQuickOpen(true); }}
-            className="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-emerald-500 transition-colors flex items-center gap-2"
-          >
-            <Sparkles className="h-4 w-4" />
-            快速建立系列
-          </button>
-          <button
-            onClick={() => { setReplaceForm(REPLACE_DEFAULTS); setReplaceResult(null); setIsReplaceOpen(true); }}
-            className="bg-amber-500/90 text-black px-4 py-2 rounded-lg text-sm font-bold hover:bg-amber-400 transition-colors flex items-center gap-2"
-          >
-            <Replace className="h-4 w-4" />
-            批量替換文字
-          </button>
-          <button
-            onClick={openSortModal}
-            className="bg-cyan-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-cyan-500 transition-colors flex items-center gap-2"
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-            前台排序
-          </button>
-          <button
-            onClick={handleSyncMicroCosts}
-            disabled={isSyncingCosts}
-            className="bg-cyan-500/15 text-cyan-100 border border-cyan-300/25 px-4 py-2 rounded-lg text-sm font-bold hover:bg-cyan-500/25 transition-colors flex items-center gap-2 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${isSyncingCosts ? 'animate-spin' : ''}`} />
-            {isSyncingCosts ? '同步成本中' : '同步 Micro 成本'}
-          </button>
-          <button
-            onClick={() => { setIsBatchOpen(true); setBatchText(''); setBatchPreview([]); setBatchResult(null); }}
-            className="bg-white/10 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-white/20 transition-colors flex items-center gap-2"
-          >
-            <ClipboardList className="h-4 w-4" />
-            批量匯入
-          </button>
-          <button
+            type="button"
             onClick={() => { setFormData(emptyForm); setIsAddModalOpen(true); }}
-            className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-blue-500 transition-colors shadow-lg flex items-center gap-2"
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-blue-500"
           >
             <Plus className="h-4 w-4" />
             新增商品
           </button>
         </div>
       </div>
+
+      <div className="mb-5 flex flex-wrap gap-2">
+        <button type="button" onClick={handleCheckDiscontinued} disabled={isCheckingDiscontinued} className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/75 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50">
+          <PackageX className="h-3.5 w-3.5" />
+          {isCheckingDiscontinued ? '檢查中...' : '檢查供應商下架'}
+        </button>
+        <button type="button" onClick={handleSyncMicroCosts} disabled={isSyncingCosts} className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/75 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50">
+          <RefreshCw className={`h-3.5 w-3.5 ${isSyncingCosts ? 'animate-spin' : ''}`} />
+          {isSyncingCosts ? '同步成本中' : '同步 Micro 成本'}
+        </button>
+        <button type="button" onClick={openSortModal} className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/75 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50">
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          前台排序
+        </button>
+        <button type="button" onClick={() => { setQuickForm(QUICK_DEFAULTS); setQuickResult(null); setIsQuickOpen(true); }} className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/75 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50">
+          <Sparkles className="h-3.5 w-3.5" />
+          快速建立系列
+        </button>
+        <button type="button" onClick={() => { setReplaceForm(REPLACE_DEFAULTS); setReplaceResult(null); setIsReplaceOpen(true); }} className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/75 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50">
+          <Replace className="h-3.5 w-3.5" />
+          批量替換文字
+        </button>
+        <button type="button" onClick={() => { setIsBatchOpen(true); setBatchText(''); setBatchPreview([]); setBatchResult(null); }} className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/75 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50">
+          <ClipboardList className="h-3.5 w-3.5" />
+          批量匯入
+        </button>
+      </div>
+
+      {discontinuedCheck && (
+        <div className={`mb-5 rounded-xl border px-4 py-3 text-sm ${discontinuedCheck.error ? 'border-red-400/30 bg-red-500/10 text-red-100' : 'border-amber-300/25 bg-amber-400/10 text-amber-50'}`}>
+          {discontinuedCheck.error ? discontinuedCheck.error
+            : discontinuedCheck.delisted !== undefined ? `已下架 ${discontinuedCheck.delisted} 個方案，會員訂單紀錄都有保留`
+            : !discontinuedCheck.discontinued?.length ? `檢查完成：${discontinuedCheck.checked || 0} 個上架方案供應商都還在販售`
+            : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="font-bold">有 {discontinuedCheck.discontinued.length} 個上架方案，供應商已經停售</p>
+                  <button
+                    type="button"
+                    onClick={handleDelistDiscontinued}
+                    disabled={isDelisting}
+                    className="rounded-md bg-amber-500 px-3 py-1.5 text-xs font-bold text-black hover:bg-amber-400 disabled:opacity-50"
+                  >
+                    {isDelisting ? '下架中...' : `全部下架 ${discontinuedCheck.discontinued.length}`}
+                  </button>
+                </div>
+                <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto text-xs text-white/70">
+                  {discontinuedCheck.discontinued.map(product => <li key={product.id}>{product.country}｜{product.name}</li>)}
+                </ul>
+              </>
+            )}
+        </div>
+      )}
 
       {syncCostResult && (
         <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${
@@ -1088,42 +1201,54 @@ export default function ProductsPage() {
         </div>
       )}
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-        <div className="bg-white/5 rounded-xl border border-white/10 p-6 flex items-center backdrop-blur-sm">
-          <div className="p-3 rounded-full bg-blue-500/20 text-blue-400 mr-4">
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-            </svg>
+      {/* 篩選：狀態、搜尋、國家 */}
+      <div className="mb-5 space-y-3 rounded-xl border border-white/10 bg-white/5 p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="flex shrink-0 rounded-lg border border-white/10 bg-black/25 p-1" role="group" aria-label="上架狀態">
+            {([['active', '上架中', activeProducts], ['inactive', '已下架', inactiveProducts], ['all', '全部', totalProducts]] as const).map(([value, label, count]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={statusFilter === value}
+                onClick={() => changeFilter(() => setStatusFilter(value))}
+                className={`flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-bold transition-colors ${statusFilter === value ? 'bg-white/15 text-white' : 'text-white/50 hover:text-white'}`}
+              >
+                {label} <span className="tabular-nums text-white/50">{count}</span>
+              </button>
+            ))}
           </div>
-          <div>
-            <p className="text-sm font-medium text-white/50">總商品數</p>
-            <p className="text-2xl font-bold text-white">{totalProducts}</p>
-          </div>
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-black/25 px-3">
+            <Search className="h-4 w-4 shrink-0 text-white/40" />
+            <input
+              type="search"
+              value={searchText}
+              onChange={event => changeFilter(() => setSearchText(event.target.value))}
+              placeholder="搜尋國家、方案、天數、電信、Micro ID"
+              aria-label="搜尋商品"
+              className="w-full min-w-0 bg-transparent py-2 text-sm text-white outline-none placeholder:text-white/30"
+            />
+          </label>
         </div>
-
-        <div className="bg-white/5 rounded-xl border border-white/10 p-6 flex items-center backdrop-blur-sm">
-          <div className="p-3 rounded-full bg-green-500/20 text-green-400 mr-4">
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-          </div>
-          <div>
-            <p className="text-sm font-medium text-white/50">上架中</p>
-            <p className="text-2xl font-bold text-white">{activeProducts}</p>
-          </div>
-        </div>
-
-        <div className="bg-white/5 rounded-xl border border-white/10 p-6 flex items-center backdrop-blur-sm">
-          <div className="p-3 rounded-full bg-red-500/20 text-red-400 mr-4">
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            </svg>
-          </div>
-          <div>
-            <p className="text-sm font-medium text-white/50">已下架</p>
-            <p className="text-2xl font-bold text-white">{inactiveProducts}</p>
-          </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            aria-pressed={!countryFilter}
+            onClick={() => changeFilter(() => setCountryFilter(''))}
+            className={`rounded-full border px-3 py-1 text-xs font-bold transition-colors ${!countryFilter ? 'border-cyan-300/60 bg-cyan-400/15 text-cyan-100' : 'border-white/10 text-white/60 hover:bg-white/10'}`}
+          >
+            全部國家
+          </button>
+          {countryChips.map(([country, count]) => (
+            <button
+              key={country}
+              type="button"
+              aria-pressed={countryFilter === country}
+              onClick={() => changeFilter(() => setCountryFilter(countryFilter === country ? '' : country))}
+              className={`rounded-full border px-3 py-1 text-xs font-bold transition-colors ${countryFilter === country ? 'border-cyan-300/60 bg-cyan-400/15 text-cyan-100' : 'border-white/10 text-white/60 hover:bg-white/10'} ${count === 0 ? 'opacity-40' : ''}`}
+            >
+              {getEsimCountryInfo(country).flag} {country} <span className="tabular-nums opacity-60">{count}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -1151,10 +1276,10 @@ export default function ProductsPage() {
               </button>
               <button
                 onClick={selectAllProducts}
-                disabled={products.length === 0}
+                disabled={visibleProducts.length === 0}
                 className="rounded-md border border-white/15 px-3 py-2 text-xs font-bold text-white/70 hover:bg-white/10 disabled:opacity-40"
               >
-                全選全部商品
+                全選目前顯示的商品
               </button>
               <button
                 onClick={clearSelectedProducts}
@@ -1162,6 +1287,14 @@ export default function ProductsPage() {
                 className="rounded-md border border-white/15 px-3 py-2 text-xs font-bold text-white/70 hover:bg-white/10 disabled:opacity-40"
               >
                 清除勾選
+              </button>
+              <button
+                onClick={handleBulkDelist}
+                disabled={isDelisting || !selectedProducts.some(product => product.is_active)}
+                className="inline-flex items-center gap-2 rounded-md bg-amber-500 px-3 py-2 text-xs font-bold text-black hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <EyeOff className="h-4 w-4" />
+                {isDelisting ? '下架中...' : '下架已選'}
               </button>
               <button
                 onClick={handleBulkDelete}
@@ -1177,7 +1310,7 @@ export default function ProductsPage() {
             <div className={`mt-3 rounded-md border px-3 py-2 text-sm ${bulkDeleteResult.error ? 'border-red-400/25 bg-red-500/10 text-red-200' : 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200'}`}>
               {bulkDeleteResult.error
                 ? bulkDeleteResult.error
-                : `已刪除 ${bulkDeleteResult.deleted || 0} 筆商品${bulkDeleteResult.warning ? `，${bulkDeleteResult.warning}` : ''}`}
+                : bulkDeleteResult.message || `已刪除 ${bulkDeleteResult.deleted || 0} 筆商品${bulkDeleteResult.warning ? `，${bulkDeleteResult.warning}` : ''}`}
             </div>
           )}
           {inlineEditResult && (
@@ -1195,15 +1328,17 @@ export default function ProductsPage() {
         <div className="text-center py-8 text-white/50">載入中...</div>
       ) : products.length === 0 ? (
         <div className="text-center py-8 text-white/50">尚未建立任何商品</div>
+      ) : visibleProducts.length === 0 ? (
+        <div className="text-center py-8 text-white/50">沒有符合條件的商品</div>
       ) : (() => {
         // 按國家分組
         const byCountry: Record<string, Product[]> = {};
-        for (const p of products) {
+        for (const p of visibleProducts) {
           if (!byCountry[p.country]) byCountry[p.country] = [];
           byCountry[p.country].push(p);
         }
 
-        return Object.entries(byCountry).map(([country, countryProducts]) => {
+        return Object.entries(byCountry).sort(([a], [b]) => (countryCounts.get(b) || 0) - (countryCounts.get(a) || 0) || a.localeCompare(b, 'zh-Hant')).map(([country, countryProducts]) => {
           // 按流量分組
           const byData: Record<string, Product[]> = {};
           for (const p of countryProducts) {
@@ -1220,7 +1355,7 @@ export default function ProductsPage() {
           return (
             <div key={country} className="bg-white/5 border border-white/10 rounded-xl overflow-hidden backdrop-blur-sm mb-4">
               {/* Country Header */}
-              <div className="w-full flex items-center justify-between gap-3 px-6 py-4 bg-white/5 hover:bg-white/10 transition-colors">
+              <div className="w-full flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-white/5 hover:bg-white/10 transition-colors">
                 <div className="flex items-center gap-3">
                   {isSelectionMode && (
                     <button
@@ -1240,28 +1375,30 @@ export default function ProductsPage() {
                     </button>
                   )}
                   <span className="text-2xl">
-                    {({'日本':'🇯🇵','韓國':'🇰🇷','台灣':'🇹🇼','泰國':'🇹🇭','美國':'🇺🇸','法國':'🇫🇷','英國':'🇬🇧','德國':'🇩🇪','澳洲':'🇦🇺','越南':'🇻🇳','新加坡':'🇸🇬','香港':'🇭🇰','加拿大':'🇨🇦','義大利':'🇮🇹'} as Record<string,string>)[country] || '🌍'}
+                    {getEsimCountryInfo(country).flag}
                   </span>
                   <div className="text-left">
                     <h3 className="text-lg font-bold text-white">{country}</h3>
                     <p className="text-xs text-white/40">
-                      {Object.keys(byData).length} 種方案 · {countryActive}/{countryTotal} 上架
+                      {Object.keys(byData).length} 種方案 · {countryTotal} 個商品{statusFilter === 'all' ? `（${countryActive} 上架）` : ''}
                       {isSelectionMode && selectedInCountry > 0 ? ` · 已選 ${selectedInCountry}` : ''}
                     </p>
                   </div>
                 </div>
+                {!countryFilter && searchKeywords.length === 0 && (
                 <button
                   type="button"
                   onClick={() => toggleGroup(country)}
                   className="rounded-md p-2 text-white/45 hover:bg-white/10 hover:text-white/75"
-                  aria-label={collapsedGroups.has(country) ? `展開 ${country}` : `收合 ${country}`}
+                  aria-label={!isGroupOpen(country) ? `展開 ${country}` : `收合 ${country}`}
                 >
-                  <span className={`block transition-transform ${collapsedGroups.has(country) ? '' : 'rotate-180'}`}>▼</span>
+                  <span className={`block transition-transform ${isGroupOpen(country) ? 'rotate-180' : ''}`}>▼</span>
                 </button>
+                )}
               </div>
 
               {/* Country Content */}
-              {!collapsedGroups.has(country) && (
+              {isGroupOpen(country) && (
                 <div className="divide-y divide-white/5">
                   {Object.entries(byData).sort(([left], [right]) => compareEsimPlanOrder(left, right)).map(([dataAmount, dataProducts]) => {
                     const dataIds = dataProducts.map(product => product.id);
@@ -1304,9 +1441,9 @@ export default function ProductsPage() {
                           const marginRate = getMarginRate(Number(draft?.price || product.price), product.supplier_cost_twd);
                           const marginTone = margin === null ? 'text-white/30' : margin >= 0 ? 'text-emerald-300/80' : 'text-red-300/80';
                           return (
-                        <div key={product.id} className={`px-6 py-3 transition-colors ${selectedProductIds.has(product.id) ? 'bg-red-400/10' : isChanged ? 'bg-emerald-400/10' : 'hover:bg-white/5'}`}>
-                          <div className={`${isSelectionMode ? 'grid grid-cols-[auto_72px_minmax(180px,1.3fr)_minmax(130px,0.9fr)_minmax(120px,1fr)_90px_minmax(150px,1fr)_minmax(160px,1fr)_minmax(180px,1.2fr)_80px_88px_112px_auto] gap-3 items-start' : 'flex items-center justify-between gap-4'}`}>
-                            <div className={`${isSelectionMode ? 'contents' : 'flex items-center gap-6 flex-1 min-w-0'}`}>
+                        <div key={product.id} className={`px-4 sm:px-6 py-3 ${isSelectionMode ? 'overflow-x-auto' : ''} ${product.is_active ? '' : 'opacity-55'} transition-colors ${selectedProductIds.has(product.id) ? 'bg-red-400/10' : isChanged ? 'bg-emerald-400/10' : 'hover:bg-white/5'}`}>
+                          <div className={`${isSelectionMode ? 'grid grid-cols-[auto_72px_minmax(180px,1.3fr)_minmax(130px,0.9fr)_minmax(120px,1fr)_90px_minmax(150px,1fr)_minmax(160px,1fr)_minmax(180px,1.2fr)_80px_88px_112px_auto] gap-3 items-start' : 'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4'}`}>
+                            <div className={`${isSelectionMode ? 'contents' : 'flex items-center gap-3 sm:gap-6 flex-1 min-w-0'}`}>
                             {isSelectionMode && (
                               <button
                                 type="button"
@@ -1409,7 +1546,7 @@ export default function ProductsPage() {
                               </>
                             ) : (
                               <>
-                                <span className="text-sm text-white/50 w-14 text-right">{product.validity_days}天</span>
+                                <span className="text-sm text-white/50 w-10 shrink-0 text-right">{product.validity_days}天</span>
                                 <div className="min-w-0">
                                   <div className="truncate text-sm font-medium text-white/90">{product.name}</div>
                                   {product.network_type && <div className="mt-1 text-xs font-bold text-cyan-200/70">{product.network_type}</div>}
@@ -1454,12 +1591,14 @@ export default function ProductsPage() {
                             </span>
                             <button
                               onClick={() => handleToggleActive(product)}
+                              aria-label={product.is_active ? `下架 ${product.name}` : `上架 ${product.name}`}
+                              title={product.is_active ? '上架中，點一下下架' : '已下架，點一下重新上架'}
                               className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${product.is_active ? 'bg-green-500' : 'bg-gray-600'}`}
                             >
                               <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${product.is_active ? 'translate-x-4' : 'translate-x-0.5'}`} />
                             </button>
-                            <button onClick={() => openEditModal(product)} className="text-blue-400 hover:text-blue-300 text-xs transition-colors">編輯</button>
-                            {!isSelectionMode && <button onClick={() => setDeleteConfirmId(product.id)} className="text-red-400 hover:text-red-300 text-xs transition-colors">刪除</button>}
+                            <button onClick={() => openEditModal(product)} className="whitespace-nowrap text-blue-400 hover:text-blue-300 text-xs transition-colors">編輯</button>
+                            {!isSelectionMode && <button onClick={() => setDeleteConfirmId(product.id)} className="whitespace-nowrap text-red-400 hover:text-red-300 text-xs transition-colors">刪除</button>}
                           </div>
                           </div>
                         </div>
@@ -1961,7 +2100,7 @@ export default function ProductsPage() {
               確定要刪除這個商品嗎？
             </p>
             <p className="text-red-400 text-sm mb-6">
-              ⚠️ 注意：刪除商品會<strong>連帶刪除</strong>該商品下所有的 eSIM 庫存。此操作無法復原。
+              ⚠️ 注意：刪除商品會<strong>連帶刪除</strong>該商品下所有的 eSIM 庫存。此操作無法復原。有會員訂單的商品會改為下架，會員紀錄不會消失。
             </p>
             <div className="flex justify-end space-x-3">
               <button
