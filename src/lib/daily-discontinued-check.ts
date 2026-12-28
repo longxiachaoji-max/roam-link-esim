@@ -14,6 +14,8 @@ const STATE_PATTERN = /\n?<!--DISCONTINUED_CHECK:([^>]*?)-->\n?/;
 interface CheckState {
   lastDoneDate?: string;
   lastFailureNoticeDate?: string;
+  // 上一次檢查時不在供應商清單的商品；下一次檢查仍不在才下架
+  pendingIds?: string[];
 }
 
 function getTaipeiNow() {
@@ -67,7 +69,7 @@ async function notify(supabase: SupabaseClient, lines: string[]) {
   return sendTelegramMessage(telegram, lines, 'Failed to send discontinued plans Telegram alert');
 }
 
-// 每天比對一次供應商方案清單，自動下架已停售的方案並用 Telegram 通知
+// 每天比對一次供應商方案清單，自動下架連續兩天都不在清單的方案並用 Telegram 通知
 export async function runDailyDiscontinuedCheck(supabase: SupabaseClient) {
   const now = getTaipeiNow();
   if (now.hour < START_HOUR) return { skipped: 'too early' };
@@ -78,6 +80,9 @@ export async function runDailyDiscontinuedCheck(supabase: SupabaseClient) {
     const { scanned, checked, discontinued } = await findDiscontinuedProducts(supabase);
     let delisted = 0;
     let notified = false;
+    const pendingIds = new Set(state.pendingIds || []);
+    // 供應商清單曾短暫漏掉仍在賣的方案，所以要連續兩天都不在清單才下架
+    const confirmed = discontinued.filter(product => pendingIds.has(product.id));
 
     if (discontinued.length > MAX_AUTO_DELIST) {
       notified = await notify(supabase, [
@@ -86,18 +91,22 @@ export async function runDailyDiscontinuedCheck(supabase: SupabaseClient) {
         '請到商品管理按「檢查供應商下架」，看過名單再確認。',
         `後台：${getAdminProductsUrl()}`
       ]);
-    } else if (discontinued.length) {
-      delisted = await delistProducts(supabase, discontinued.map(product => product.id));
+    } else if (confirmed.length) {
+      delisted = await delistProducts(supabase, confirmed.map(product => product.id));
       notified = await notify(supabase, [
         `<b>📦 已自動下架 ${delisted} 個停售方案</b>`,
-        '供應商已停售以下方案，會員的訂單紀錄不受影響：',
-        ...listProducts(discontinued),
+        '以下方案連續兩天不在供應商清單，會員的訂單紀錄不受影響：',
+        ...listProducts(confirmed),
         `後台：${getAdminProductsUrl()}`
       ]);
     }
 
-    await saveState(supabase, { lastDoneDate: now.date });
-    return { scanned, checked, discontinued: discontinued.map(product => product.id), delisted, notified };
+    // 數量異常時不列入待確認，避免隔天直接下架
+    const nextPending = discontinued.length > MAX_AUTO_DELIST
+      ? []
+      : discontinued.filter(product => !pendingIds.has(product.id)).map(product => product.id);
+    await saveState(supabase, { lastDoneDate: now.date, pendingIds: nextPending });
+    return { scanned, checked, missing: discontinued.map(product => product.id), pending: nextPending.length, delisted, notified };
   } catch (error) {
     if (now.hour >= FAILURE_NOTICE_HOUR && state.lastFailureNoticeDate !== now.date) {
       const sent = await notify(supabase, [

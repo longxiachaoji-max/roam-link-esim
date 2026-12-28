@@ -9,8 +9,8 @@ export interface DiscontinuedProduct {
   supplier_plan_id: string;
 }
 
-// 供應商的分頁順序會變動：同一輪讀取可能有方案重複、有方案漏掉，但總筆數看起來仍然正確。
-// 所以要用「不重複的方案數」判斷是否讀完整，並用不同的每頁筆數重複讀取、合併結果。
+// 2026-12-28 曾發生總筆數正確、卻漏掉 20 個仍在賣的方案（推測是分頁順序變動造成重複與遺漏）。
+// 所以用「不重複的方案數」判斷是否讀完整，並用不同的每頁筆數重複讀取、合併結果。
 const PAGE_SIZES = [500, 450, 400, 350];
 
 async function fetchSupplierPlanPass(pageSize: number) {
@@ -25,7 +25,7 @@ async function fetchSupplierPlanPass(pageSize: number) {
   return { total: Number(first.total || 0), plans };
 }
 
-export async function scanSupplierPlans(options: { allPasses?: boolean } = {}) {
+async function scanSupplierPlans() {
   const plans = new Map<string, MicroesimPlan>();
   const passes: { pageSize: number; total: number; rows: number; unique: number; merged: number }[] = [];
   let total = 0;
@@ -40,7 +40,7 @@ export async function scanSupplierPlans(options: { allPasses?: boolean } = {}) {
       unique: new Set(pass.plans.map(plan => plan.channel_dataplan_id)).size,
       merged: plans.size
     });
-    if (!options.allPasses && total > 0 && plans.size >= total) break;
+    if (total > 0 && plans.size >= total) break;
   }
   return { plans, passes, total, complete: total > 0 && plans.size >= total };
 }
