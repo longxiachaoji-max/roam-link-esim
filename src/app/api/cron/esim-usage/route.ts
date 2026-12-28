@@ -2,6 +2,7 @@ import { after, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { refreshAllActiveUsage } from '@/lib/esim-usage-snapshots';
 import { checkSupplierBalanceAndAlert } from '@/lib/supplier-balance-alert';
+import { runDailyDiscontinuedCheck } from '@/lib/daily-discontinued-check';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -42,6 +43,12 @@ export async function GET(request: Request) {
       console.log('Supplier balance check:', JSON.stringify(balance));
     } catch (error) {
       console.error('Supplier balance check failed:', error);
+    }
+    try {
+      const discontinued = await runDailyDiscontinuedCheck(supabase);
+      console.log('Discontinued plans check:', JSON.stringify(discontinued));
+    } catch (error) {
+      console.error('Discontinued plans check failed:', error);
     }
   });
   return NextResponse.json({ ok: true, started: true }, { headers: { 'Cache-Control': 'no-store' } });
