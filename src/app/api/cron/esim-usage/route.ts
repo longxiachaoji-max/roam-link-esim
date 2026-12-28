@@ -1,7 +1,7 @@
 import { after, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { refreshAllActiveUsage } from '@/lib/esim-usage-snapshots';
-import { findDiscontinuedProducts } from '@/lib/microesim-discontinued';
+import { delistProducts, findDiscontinuedProducts } from '@/lib/microesim-discontinued';
 import { checkSupplierBalanceAndAlert } from '@/lib/supplier-balance-alert';
 
 export const dynamic = 'force-dynamic';
@@ -50,6 +50,10 @@ export async function GET(request: Request) {
       for (const product of discontinued) byCountry[product.country] = (byCountry[product.country] || 0) + 1;
       console.log('Discontinued plan check:', JSON.stringify({ scanned, checked, statusCounts, count: discontinued.length, byCountry, renewByCountry }));
       console.log('Discontinued plan names:', discontinued.map(product => product.name).join(' | ').slice(0, 3500));
+      if (discontinued.length > 0 && discontinued.length <= 40) {
+        const delisted = await delistProducts(supabase, discontinued.map(product => product.id));
+        console.log('Discontinued plans delisted:', JSON.stringify({ delisted, ids: discontinued.map(product => product.id) }));
+      }
     } catch (error) {
       console.error('Discontinued plan check failed:', error);
     }
