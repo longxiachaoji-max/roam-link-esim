@@ -44,25 +44,10 @@ export async function findDiscontinuedProducts(supabase: SupabaseClient) {
   if (error) throw new Error(error.message);
 
   const supplierIds = new Set(plans.map(plan => plan.channel_dataplan_id));
-  const statusById = new Map(plans.map(plan => [plan.channel_dataplan_id, String(plan.status ?? '')]));
   const linked = ((data || []) as DiscontinuedProduct[]).filter(product => product.supplier_plan_id);
-  const statusCounts: Record<string, number> = {};
-  for (const product of linked) {
-    const status = statusById.get(product.supplier_plan_id) ?? '(不在清單)';
-    statusCounts[status] = (statusCounts[status] || 0) + 1;
-  }
-  // 支援續約（同一張 eSIM 再買一次相同方案）的上架商品數，依國家統計；true/false/unknown
-  const renewById = new Map(plans.map(plan => [plan.channel_dataplan_id, plan.can_renew]));
-  const renewByCountry: Record<string, string> = {};
-  for (const country of new Set(linked.map(product => product.country))) {
-    const values = linked.filter(product => product.country === country).map(product => renewById.get(product.supplier_plan_id));
-    renewByCountry[country] = `${values.filter(value => value === true).length}/${values.filter(value => value === false).length}/${values.filter(value => value === undefined).length}`;
-  }
   return {
-    renewByCountry,
     scanned: plans.length,
     checked: linked.length,
-    statusCounts,
     discontinued: linked.filter(product => !supplierIds.has(product.supplier_plan_id))
   };
 }
