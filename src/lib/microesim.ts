@@ -65,6 +65,7 @@ export interface MicroesimPlan {
   rule_desc?: string;
   validity_period?: string;
   special_desc?: string;
+  can_renew?: boolean;
 }
 
 import { MICROESIM_COUNTRY_OPTIONS, nameHasAlias, type MicroesimCountryOption } from './microesim-countries';

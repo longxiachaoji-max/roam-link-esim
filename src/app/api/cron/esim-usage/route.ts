@@ -45,10 +45,10 @@ export async function GET(request: Request) {
       console.error('Supplier balance check failed:', error);
     }
     try {
-      const { scanned, checked, statusCounts, discontinued } = await findDiscontinuedProducts(supabase);
+      const { scanned, checked, statusCounts, renewByCountry, discontinued } = await findDiscontinuedProducts(supabase);
       const byCountry: Record<string, number> = {};
       for (const product of discontinued) byCountry[product.country] = (byCountry[product.country] || 0) + 1;
-      console.log('Discontinued plan check:', JSON.stringify({ scanned, checked, statusCounts, count: discontinued.length, byCountry }));
+      console.log('Discontinued plan check:', JSON.stringify({ scanned, checked, statusCounts, count: discontinued.length, byCountry, renewByCountry }));
       console.log('Discontinued plan names:', discontinued.map(product => product.name).join(' | ').slice(0, 3500));
     } catch (error) {
       console.error('Discontinued plan check failed:', error);
