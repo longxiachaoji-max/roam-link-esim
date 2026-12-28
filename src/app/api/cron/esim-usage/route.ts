@@ -2,6 +2,7 @@ import { after, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { refreshAllActiveUsage } from '@/lib/esim-usage-snapshots';
 import { delistProducts, findDiscontinuedProducts } from '@/lib/microesim-discontinued';
+import { fetchMicroesimDeviceDetail } from '@/lib/microesim';
 import { checkSupplierBalanceAndAlert } from '@/lib/supplier-balance-alert';
 
 export const dynamic = 'force-dynamic';
@@ -56,6 +57,28 @@ export async function GET(request: Request) {
       }
     } catch (error) {
       console.error('Discontinued plan check failed:', error);
+    }
+    try {
+      // 一次性唯讀查詢：台灣卡的續約截止時間
+      const { data: cards } = await supabase
+        .from('e_sim_inventory')
+        .select('iccid, microesim_topup_id, microesim_usage_cache, products!inner(name, country)')
+        .eq('products.country', '台灣')
+        .not('microesim_topup_id', 'is', null)
+        .not('iccid', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(40);
+      const rows: string[] = [];
+      for (const card of cards || []) {
+        const product = (Array.isArray(card.products) ? card.products[0] : card.products) as { name?: string } | null;
+        const detail = await fetchMicroesimDeviceDetail(card.microesim_topup_id, card.iccid).catch(() => null);
+        rows.push([product?.name, (card.microesim_usage_cache as { status?: string } | null)?.status, detail?.status, detail?.create_time, detail?.active_time, detail?.expire_time, detail?.can_renew, detail?.renew_deadline, detail?.renew_error_code].map(value => value ?? '-').join(','));
+        await new Promise(resolve => setTimeout(resolve, 700));
+      }
+      for (let index = 0; index < rows.length; index += 15) console.log('Taiwan renew check:', rows.slice(index, index + 15).join(' | '));
+      if (!rows.length) console.log('Taiwan renew check: no cards');
+    } catch (error) {
+      console.error('Taiwan renew check: failed', error);
     }
   });
   return NextResponse.json({ ok: true, started: true }, { headers: { 'Cache-Control': 'no-store' } });
