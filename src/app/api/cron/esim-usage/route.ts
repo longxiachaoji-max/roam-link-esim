@@ -1,6 +1,7 @@
 import { after, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { refreshAllActiveUsage } from '@/lib/esim-usage-snapshots';
+import { findDiscontinuedProducts } from '@/lib/microesim-discontinued';
 import { checkSupplierBalanceAndAlert } from '@/lib/supplier-balance-alert';
 
 export const dynamic = 'force-dynamic';
@@ -42,6 +43,15 @@ export async function GET(request: Request) {
       console.log('Supplier balance check:', JSON.stringify(balance));
     } catch (error) {
       console.error('Supplier balance check failed:', error);
+    }
+    try {
+      const { scanned, checked, statusCounts, discontinued } = await findDiscontinuedProducts(supabase);
+      const byCountry: Record<string, number> = {};
+      for (const product of discontinued) byCountry[product.country] = (byCountry[product.country] || 0) + 1;
+      console.log('Discontinued plan check:', JSON.stringify({ scanned, checked, statusCounts, count: discontinued.length, byCountry }));
+      console.log('Discontinued plan names:', discontinued.map(product => product.name).join(' | ').slice(0, 3500));
+    } catch (error) {
+      console.error('Discontinued plan check failed:', error);
     }
   });
   return NextResponse.json({ ok: true, started: true }, { headers: { 'Cache-Control': 'no-store' } });
