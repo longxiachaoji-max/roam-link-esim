@@ -84,7 +84,8 @@ export async function POST(request: Request) {
     const { data: productRows, error: productError } = await supabase
       .from('products')
       .select('id, name, price, country')
-      .in('id', uniqueProductIds);
+      .in('id', uniqueProductIds)
+      .eq('is_active', true);
     if (productError) throw productError;
 
     const productMap = new Map<string, CheckoutProduct>(

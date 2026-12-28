@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/fetch-all-rows';
 import { NextResponse } from 'next/server';
 import { adminApiGuard } from '@/lib/server-auth';
 import { createClient } from '@supabase/supabase-js';
@@ -41,11 +42,13 @@ async function fetchProductsWithOptionalColumns() {
 
   let lastError: any = null;
   for (const attempt of attempts) {
-    const result = await supabase
+    const result = await fetchAllRows<any, { message: string }>((from, to) => supabase
       .from('products')
       .select(attempt.select)
       .order('country', { ascending: true })
-      .order('price', { ascending: true });
+      .order('price', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to));
 
     if (!result.error) {
       return { data: attempt.map(result.data || []), error: null };
@@ -70,9 +73,11 @@ export async function GET(request: Request) {
     }
 
     // 計算各商品的庫存數量
-    const { data: inventoryCounts } = await supabase
+    const { data: inventoryCounts } = await fetchAllRows((from, to) => supabase
       .from('e_sim_inventory')
-      .select('product_id, status');
+      .select('product_id, status')
+      .order('id', { ascending: true })
+      .range(from, to));
 
     const stockMap: Record<string, { available: number; total: number }> = {};
     if (inventoryCounts) {

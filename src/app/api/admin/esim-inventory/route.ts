@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/fetch-all-rows';
 import { NextResponse } from 'next/server';
 import { adminApiGuard } from '@/lib/server-auth';
 import { createClient } from '@supabase/supabase-js';
@@ -14,10 +15,12 @@ export async function GET(request: Request) {
   const denied = await adminApiGuard(request);
   if (denied) return denied;
   try {
-    const { data, error } = await supabase
+    const { data, error } = await fetchAllRows((from, to) => supabase
       .from('e_sim_inventory')
       .select('id, iccid, smdp_address, activation_code, status, expiry_date, cost, product_id, products(name, country, data_amount)')
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to));
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });

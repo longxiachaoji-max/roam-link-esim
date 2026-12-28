@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/fetch-all-rows';
 import { NextResponse } from 'next/server';
 import { adminApiGuard } from '@/lib/server-auth';
 import { createClient } from '@supabase/supabase-js';
@@ -20,9 +21,14 @@ export async function POST(request: Request) {
     }
 
     // 取得現有商品 (用 name+country+validity_days 判斷重複)
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await fetchAllRows((from, to) => supabase
       .from('products')
-      .select('name, country, validity_days');
+      .select('name, country, validity_days')
+      .order('id', { ascending: true })
+      .range(from, to));
+    if (existingError) {
+      return NextResponse.json({ error: existingError.message }, { status: 500 });
+    }
 
     const existingSet = new Set(
       (existing || []).map(p => `${p.name}||${p.country}||${p.validity_days}`)

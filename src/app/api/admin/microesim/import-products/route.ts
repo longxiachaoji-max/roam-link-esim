@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/fetch-all-rows';
 import { NextResponse } from 'next/server';
 import { adminApiGuard } from '@/lib/server-auth';
 import { createClient } from '@supabase/supabase-js';
@@ -80,18 +81,22 @@ export async function POST(request: Request) {
     let hasSupplierColumns = true;
     let existingProducts: ExistingProduct[] | null = null;
     let existingError: { message?: string } | null = null;
-    const existingResult = await supabase
+    const existingResult = await fetchAllRows((from, to) => supabase
       .from('products')
-      .select('id, name, country, validity_days, supplier_plan_id');
+      .select('id, name, country, validity_days, supplier_plan_id')
+      .order('id', { ascending: true })
+      .range(from, to));
     existingProducts = existingResult.data;
     existingError = existingResult.error;
 
     if (existingError && /supplier_plan_id|column/i.test(existingError.message || '')) {
       hasSupplierColumns = false;
       usedBasicFallback = true;
-      const fallback = await supabase
+      const fallback = await fetchAllRows((from, to) => supabase
         .from('products')
-        .select('id, name, country, validity_days');
+        .select('id, name, country, validity_days')
+        .order('id', { ascending: true })
+        .range(from, to));
       existingProducts = fallback.data;
       existingError = fallback.error;
     }

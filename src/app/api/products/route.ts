@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/fetch-all-rows';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getEsimCountryInfo } from '@/lib/esim-country-info';
@@ -21,12 +22,14 @@ function getHotspotSharing(description: string | null, name: string) {
 export async function GET() {
   try {
     // 1. 取得所有 active 商品
-    const { data, error } = await supabase
+    const { data, error } = await fetchAllRows((from, to) => supabase
       .from('products')
       .select('id, name, country, data_amount, description, network_type, carrier_names, validity_days, price, is_hidden_gem')
       .eq('is_active', true)
       .order('country', { ascending: true })
-      .order('price', { ascending: true });
+      .order('price', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to));
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
@@ -46,9 +49,11 @@ export async function GET() {
 
     // 2. 從 order_items 計算各 product_id 銷售次數
     const salesMap: Record<string, number> = {};
-    const { data: salesData } = await supabase
+    const { data: salesData } = await fetchAllRows((from, to) => supabase
       .from('order_items')
-      .select('product_id');
+      .select('product_id')
+      .order('id', { ascending: true })
+      .range(from, to));
 
     if (salesData) {
       for (const row of salesData) {

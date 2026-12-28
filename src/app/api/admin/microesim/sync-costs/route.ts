@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/fetch-all-rows';
 import { NextResponse } from 'next/server';
 import { adminApiGuard } from '@/lib/server-auth';
 import { createClient } from '@supabase/supabase-js';
@@ -29,10 +30,12 @@ export async function POST(request: Request) {
     const usdRate = Number(body.usdRate || costRates.usdRate);
     const maxPages = Math.max(1, Math.min(Number(body.maxPages || 60), 80));
 
-    const { data: products, error: productError } = await supabase
+    const { data: products, error: productError } = await fetchAllRows((from, to) => supabase
       .from('products')
       .select('id, name, supplier_plan_id, supplier_cost_twd')
-      .not('supplier_plan_id', 'is', null);
+      .not('supplier_plan_id', 'is', null)
+      .order('id', { ascending: true })
+      .range(from, to));
 
     if (productError) {
       if (/supplier_plan_id|column/i.test(productError.message || '')) {

@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/fetch-all-rows';
 import { NextResponse } from 'next/server';
 import { authenticationErrorResponse } from '@/lib/server-auth';
 import { requireDealerUser } from '@/lib/dealer-auth';
@@ -5,14 +6,17 @@ import { requireDealerUser } from '@/lib/dealer-auth';
 export async function GET(request: Request) {
   try {
     const { dealer, supabase } = await requireDealerUser(request, true);
-    let query = supabase
+    const { data, error } = await fetchAllRows((from, to) => {
+      let query = supabase
       .from('products')
       .select('id, name, country, description, data_amount, network_type, carrier_names, validity_days, price, supplier_cost_twd')
       .eq('is_active', true)
       .order('country')
-      .order('validity_days');
-    if (dealer.sales_mode !== 'referral') query = query.gt('supplier_cost_twd', 0);
-    const { data, error } = await query;
+      .order('validity_days')
+      .order('id');
+      if (dealer.sales_mode !== 'referral') query = query.gt('supplier_cost_twd', 0);
+      return query.range(from, to);
+    });
     if (error) throw error;
 
     if (dealer.sales_mode === 'referral') {

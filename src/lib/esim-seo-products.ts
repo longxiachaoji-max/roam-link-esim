@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/fetch-all-rows';
 import 'server-only';
 import { createClient } from '@supabase/supabase-js';
 import type { EsimDestination } from '@/lib/esim-destinations';
@@ -121,12 +122,12 @@ export async function getActiveEsimCountries() {
   if (!url || !serviceRoleKey) return [];
 
   const supabase = createClient(url, serviceRoleKey);
-  const { data, error } = await supabase
+  const { data, error } = await fetchAllRows((from, to) => supabase
     .from('products')
     .select('country')
     .eq('is_active', true)
-    .order('country', { ascending: true })
-    .limit(2000);
+    .order('id', { ascending: true })
+    .range(from, to));
 
   if (error || !data) {
     console.error('Active eSIM countries failed:', error?.message || 'No data');
@@ -329,13 +330,14 @@ export async function getActiveEsimPlanSitemapEntries(): Promise<EsimPlanSitemap
   if (!url || !serviceRoleKey) return [];
 
   const supabase = createClient(url, serviceRoleKey);
-  const { data, error } = await supabase
+  const { data, error } = await fetchAllRows((from, to) => supabase
     .from('products')
     .select('id, country, data_amount, validity_days, price, updated_at')
     .eq('is_active', true)
     .order('validity_days', { ascending: true })
     .order('price', { ascending: true })
-    .limit(5000);
+    .order('id', { ascending: true })
+    .range(from, to));
 
   if (error || !data) return [];
 

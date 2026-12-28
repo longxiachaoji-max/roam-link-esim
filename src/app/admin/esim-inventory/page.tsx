@@ -1,6 +1,7 @@
 'use client';
 
 import { adminFetch } from '@/lib/admin-fetch';
+import { fetchAllRows } from '@/lib/fetch-all-rows';
 
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
@@ -163,13 +164,15 @@ export default function EsimInventoryPage() {
       }
 
       // 2. Fetch products for dropdown (anon key is fine for read-only products)
-      const { data: productsData, error: productsError } = await supabase
+      const { data: productsData, error: productsError } = await fetchAllRows((from, to) => supabase
         .from('products')
         .select('id, name, country, data_amount, validity_days, price')
         .order('country', { ascending: true })
         .order('data_amount', { ascending: true })
         .order('validity_days', { ascending: true })
-        .order('name', { ascending: true });
+        .order('name', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to));
       
       if (productsError) {
         console.error('Error fetching products:', productsError);
