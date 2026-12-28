@@ -9,22 +9,48 @@ export interface DiscontinuedProduct {
   supplier_plan_id: string;
 }
 
-// 讀取供應商完整方案清單。只要有一頁沒讀到就丟錯，避免把「沒讀到」誤判成「已下架」。
-async function fetchCompleteSupplierPlans() {
-  const first = await fetchMicroesimPlanPage(1, 500);
+// 供應商的分頁順序會變動：同一輪讀取可能有方案重複、有方案漏掉，但總筆數看起來仍然正確。
+// 所以要用「不重複的方案數」判斷是否讀完整，並用不同的每頁筆數重複讀取、合併結果。
+const PAGE_SIZES = [500, 450, 400, 350];
+
+async function fetchSupplierPlanPass(pageSize: number) {
+  const first = await fetchMicroesimPlanPage(1, pageSize);
   const totalPages = Number(first.totalPages || 1);
   const plans: MicroesimPlan[] = [...(first.list || [])];
   for (let page = 2; page <= totalPages; page += 4) {
     const pages = Array.from({ length: Math.min(4, totalPages - page + 1) }, (_, index) => page + index);
-    const results = await Promise.all(pages.map(pageNo => fetchMicroesimPlanPage(pageNo, 500)));
-    for (const result of results) {
-      if (!result.list?.length) throw new Error('供應商方案清單讀取不完整，請稍後再試');
-      plans.push(...result.list);
-    }
+    const results = await Promise.all(pages.map(pageNo => fetchMicroesimPlanPage(pageNo, pageSize)));
+    for (const result of results) plans.push(...(result.list || []));
   }
-  const total = Number(first.total || 0);
-  if (!plans.length || plans.length < total) {
-    throw new Error(`供應商方案清單讀取不完整（${plans.length}/${total}），請稍後再試`);
+  return { total: Number(first.total || 0), plans };
+}
+
+export async function scanSupplierPlans(options: { allPasses?: boolean } = {}) {
+  const plans = new Map<string, MicroesimPlan>();
+  const passes: { pageSize: number; total: number; rows: number; unique: number; merged: number }[] = [];
+  let total = 0;
+  for (const pageSize of PAGE_SIZES) {
+    const pass = await fetchSupplierPlanPass(pageSize);
+    for (const plan of pass.plans) plans.set(plan.channel_dataplan_id, plan);
+    total = Math.max(total, pass.total);
+    passes.push({
+      pageSize,
+      total: pass.total,
+      rows: pass.plans.length,
+      unique: new Set(pass.plans.map(plan => plan.channel_dataplan_id)).size,
+      merged: plans.size
+    });
+    if (!options.allPasses && total > 0 && plans.size >= total) break;
+  }
+  return { plans, passes, total, complete: total > 0 && plans.size >= total };
+}
+
+// 合併後仍不完整就丟錯，避免把「沒讀到」誤判成「已下架」
+async function fetchCompleteSupplierPlans() {
+  const { plans, passes, total, complete } = await scanSupplierPlans();
+  if (!complete) {
+    console.error('MicroEsim plan list incomplete:', JSON.stringify(passes));
+    throw new Error(`供應商方案清單讀取不完整（${plans.size}/${total}），請稍後再試`);
   }
   return plans;
 }
@@ -43,12 +69,11 @@ export async function findDiscontinuedProducts(supabase: SupabaseClient) {
   ]);
   if (error) throw new Error(error.message);
 
-  const supplierIds = new Set(plans.map(plan => plan.channel_dataplan_id));
   const linked = ((data || []) as DiscontinuedProduct[]).filter(product => product.supplier_plan_id);
   return {
-    scanned: plans.length,
+    scanned: plans.size,
     checked: linked.length,
-    discontinued: linked.filter(product => !supplierIds.has(product.supplier_plan_id))
+    discontinued: linked.filter(product => !plans.has(product.supplier_plan_id))
   };
 }
 
