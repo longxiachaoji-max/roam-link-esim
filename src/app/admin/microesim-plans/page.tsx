@@ -303,6 +303,8 @@ export default function MicroesimPlansPage() {
   const [favoritesSaving, setFavoritesSaving] = useState(false);
   const [favoritesError, setFavoritesError] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('cards');
+  const [listedPlanIds, setListedPlanIds] = useState<Set<string>>(new Set());
+  const [listedError, setListedError] = useState('');
   const [focusedPlanByGroup, setFocusedPlanByGroup] = useState<Record<string, string>>({});
 
   const plans = useMemo(() => data?.plans || [], [data]);
@@ -369,6 +371,7 @@ export default function MicroesimPlansPage() {
   }, [filteredPlans]);
   const favoriteVisibleCount = plans.filter(plan => favoritePlanIds.has(plan.supplier_plan_id)).length;
   const favoriteFilteredCount = filteredPlans.filter(plan => favoritePlanIds.has(plan.supplier_plan_id)).length;
+  const listedFilteredCount = filteredPlans.filter(plan => listedPlanIds.has(plan.supplier_plan_id)).length;
   const favoriteTotalCount = favoritePlanIds.size;
 
   const persistFavoritePlanIds = async (ids: Set<string>) => {
@@ -508,6 +511,18 @@ export default function MicroesimPlansPage() {
     setSortDirection('asc');
   };
 
+  const fetchListedPlanIds = async () => {
+    setListedError('');
+    try {
+      const response = await adminFetch('/api/admin/microesim/listed-plans', { cache: 'no-store' });
+      const json = await response.json();
+      if (!response.ok || !Array.isArray(json.planIds)) throw new Error(json.error || '讀取上架狀態失敗');
+      setListedPlanIds(new Set<string>(json.planIds));
+    } catch (err) {
+      setListedError(err instanceof Error ? err.message : '讀取上架狀態失敗');
+    }
+  };
+
   const fetchPlans = async () => {
     setLoading(true);
     setError('');
@@ -517,7 +532,10 @@ export default function MicroesimPlansPage() {
       const params = new URLSearchParams({ country: selectedCountry, markup });
       if (hkdRate.trim()) params.set('hkdRate', hkdRate.trim());
       if (usdRate.trim()) params.set('usdRate', usdRate.trim());
-      const response = await adminFetch(`/api/admin/microesim/plans?${params.toString()}`, { cache: 'no-store' });
+      const [response] = await Promise.all([
+        adminFetch(`/api/admin/microesim/plans?${params.toString()}`, { cache: 'no-store' }),
+        fetchListedPlanIds()
+      ]);
       const json = await response.json();
       if (!response.ok) throw new Error(json.error || '同步失敗');
       setData(json);
@@ -547,6 +565,7 @@ export default function MicroesimPlansPage() {
       if (!response.ok) throw new Error(json.error || '上架失敗');
       setMessage(`上架完成：新增 ${json.inserted || 0} 筆，補上連結 ${json.linked || 0} 筆，跳過 ${json.skipped || 0} 筆。我的最愛保留 ${favoriteTotalCount} 筆${json.usedBasicFallback ? '。提醒：目前資料庫尚未建立供應商內部欄位，已先用基本商品欄位上架。' : ''}`);
       clearSelected();
+      await fetchListedPlanIds();
     } catch (err) {
       setError(err instanceof Error ? err.message : '上架失敗');
     } finally {
@@ -742,7 +761,12 @@ export default function MicroesimPlansPage() {
       {error && <div className="rounded-lg border border-red-400/25 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>}
       {favoritesError && <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">我的最愛資料庫同步失敗，已先保留在本機備份：{favoritesError}</div>}
 
-      <p className="text-sm text-white/45">卡片 {groupedPlans.length} 組，共 {filteredPlans.length} 個天數方案</p>
+      {listedError && <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">無法標示已上架的方案，請重新同步：{listedError}</div>}
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-white/45">
+        <p>卡片 {groupedPlans.length} 組，共 {filteredPlans.length} 個天數方案</p>
+        <p className="inline-flex items-center gap-2"><span className="h-4 w-6 rounded border-2 border-emerald-400 bg-emerald-400/15" aria-hidden="true" />已上架 {listedFilteredCount}</p>
+      </div>
 
       {viewMode === 'cards' ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -757,6 +781,7 @@ export default function MicroesimPlansPage() {
             const allFavorite = group.plans.every(plan => favoritePlanIds.has(plan.supplier_plan_id));
             const selectedCount = group.plans.filter(plan => selected.has(plan.supplier_plan_id)).length;
             const allSelected = selectedCount === group.plans.length;
+            const listedCount = group.plans.filter(plan => listedPlanIds.has(plan.supplier_plan_id)).length;
             const apn = focusedPlan.apn || String(focusedPlan.raw?.apn || '').trim();
             return (
               <section key={group.key} className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.04]">
@@ -776,12 +801,13 @@ export default function MicroesimPlansPage() {
                 </div>
 
                 <div className="p-4">
-                  <div className="mb-2 flex items-center justify-between text-xs"><span className="font-bold text-white/60">選擇上架天數</span><span className="text-cyan-200/70">已選 {selectedCount}/{group.plans.length}</span></div>
+                  <div className="mb-2 flex items-center justify-between text-xs"><span className="font-bold text-white/60">選擇上架天數</span><span className="flex gap-3"><span className="text-emerald-300">已上架 {listedCount}</span><span className="text-cyan-200/70">已選 {selectedCount}/{group.plans.length}</span></span></div>
                   <div className="flex flex-wrap gap-2">
                     {group.plans.map(plan => {
                       const checked = selected.has(plan.supplier_plan_id);
+                      const listed = listedPlanIds.has(plan.supplier_plan_id);
                       const focused = plan.supplier_plan_id === focusedPlan.supplier_plan_id;
-                      return <button key={plan.supplier_plan_id} type="button" onClick={() => toggleCardDay(group.key, plan)} title={`${plan.validity_days}天，成本 ${money(plan.cost_twd)}`} className={`min-w-14 rounded-md border px-3 py-2 text-sm font-bold transition-colors ${checked ? 'border-cyan-300 bg-cyan-500 text-[#071317]' : focused ? 'border-white/35 bg-white/10 text-white' : 'border-white/15 bg-black/10 text-white/55 hover:border-cyan-300/50 hover:text-white'}`}>{plan.validity_days}天</button>;
+                      return <button key={plan.supplier_plan_id} type="button" onClick={() => toggleCardDay(group.key, plan)} title={`${plan.validity_days}天${listed ? '（已上架）' : ''}，成本 ${money(plan.cost_twd)}`} aria-label={`${plan.validity_days}天${listed ? '，已上架' : ''}`} aria-pressed={checked} className={`min-w-14 rounded-md border px-3 py-2 text-sm font-bold transition-colors ${listed ? 'ring-2 ring-emerald-400 ' : ''}${checked ? 'border-cyan-300 bg-cyan-500 text-[#071317]' : listed ? `border-transparent ${focused ? 'bg-emerald-400/30 text-white' : 'bg-emerald-400/10 text-emerald-100'}` : focused ? 'border-white/35 bg-white/10 text-white' : 'border-white/15 bg-black/10 text-white/55 hover:border-cyan-300/50 hover:text-white'}`}>{plan.validity_days}天</button>;
                     })}
                   </div>
 
@@ -880,7 +906,7 @@ export default function MicroesimPlansPage() {
                       </div>
                     </td>
                     <td className="px-3 py-3 align-top">
-                      <div className="font-semibold text-white">{plan.name}</div>
+                      <div className="font-semibold text-white">{plan.name}{listedPlanIds.has(plan.supplier_plan_id) && <span className="ml-2 inline-flex rounded-md border border-emerald-400 bg-emerald-400/10 px-1.5 py-0.5 text-[11px] font-bold text-emerald-200">已上架</span>}</div>
                       <div className="mt-1 text-xs text-cyan-200/80">{plan.data_amount} · {plan.validity_days}天{plan.network_type ? ` · ${plan.network_type}` : ''}{plan.hotspot_sharing ? ` · ${plan.hotspot_sharing}` : ''}</div>
                     </td>
                     <td className="px-3 py-3 align-top">
