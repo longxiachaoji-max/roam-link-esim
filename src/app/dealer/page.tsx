@@ -27,6 +27,11 @@ import { supabase } from "@/lib/supabase";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getEsimCountryInfo } from "@/lib/esim-country-info";
 import { productRequiresKyc } from "@/lib/product-kyc";
+import {
+  getEsimBillingType,
+  groupEsimPlans,
+  type EsimBillingType,
+} from "@/lib/esim-plan-sort";
 import type { DealerSalesMode } from "@/lib/dealer-sales-mode";
 
 interface Dealer {
@@ -55,6 +60,53 @@ interface Product {
   dealer_price?: number;
   commission_amount?: number;
 }
+type PlanTypeFilter = "all" | EsimBillingType;
+
+const PLAN_TYPE_OPTIONS: Array<{ value: PlanTypeFilter; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "daily", label: "計日型" },
+  { value: "metered", label: "計量型" },
+];
+
+function matchesPlanType(product: Product, planType: PlanTypeFilter) {
+  return planType === "all" || getEsimBillingType(product) === planType;
+}
+
+function PlanTypePicker({
+  products,
+  value,
+  activeClassName,
+  onChange,
+}: {
+  products: Product[];
+  value: PlanTypeFilter;
+  activeClassName: string;
+  onChange: (value: PlanTypeFilter) => void;
+}) {
+  return (
+    <div className="pt-6">
+      <h3 className="font-black">選擇方案類型</h3>
+      <div className="mt-3 grid grid-cols-3 gap-2 sm:max-w-md">
+        {PLAN_TYPE_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={value === option.value}
+            disabled={!products.some((item) => matchesPlanType(item, option.value))}
+            onClick={() => onChange(option.value)}
+            className={`rounded-md border px-3 py-3 font-black transition disabled:cursor-not-allowed disabled:opacity-30 ${value === option.value ? activeClassName : "border-white/12 bg-white/5 text-white/65"}`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-xs leading-5 text-white/40">
+        計日型：每日固定流量或吃到飽。計量型：整趟共用總流量。
+      </p>
+    </div>
+  );
+}
+
 interface DealerOrder {
   id: string;
   customer_email: string;
@@ -220,6 +272,8 @@ export default function DealerPage() {
     referralCode: "",
   });
   const [selectedCountry, setSelectedCountry] = useState("");
+  const [selectedPlanType, setSelectedPlanType] =
+    useState<PlanTypeFilter>("all");
   const [selectedDays, setSelectedDays] = useState<number | null>(null);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [customerEmail, setCustomerEmail] = useState("");
@@ -440,25 +494,29 @@ export default function DealerPage() {
       ),
     [products],
   );
+  const countryProducts = useMemo(
+    () => products.filter((product) => product.country === selectedCountry),
+    [products, selectedCountry],
+  );
   const availableDays = useMemo(
     () =>
       Array.from(
         new Set(
-          products
-            .filter((product) => product.country === selectedCountry)
+          countryProducts
+            .filter((product) => matchesPlanType(product, selectedPlanType))
             .map((product) => product.validity_days),
         ),
       ).sort((a, b) => a - b),
-    [products, selectedCountry],
+    [countryProducts, selectedPlanType],
   );
   const filteredProducts = useMemo(
     () =>
-      products.filter(
+      countryProducts.filter(
         (product) =>
-          product.country === selectedCountry &&
-          product.validity_days === selectedDays,
+          product.validity_days === selectedDays &&
+          matchesPlanType(product, selectedPlanType),
       ),
-    [products, selectedCountry, selectedDays],
+    [countryProducts, selectedDays, selectedPlanType],
   );
   const cartItems = products
     .filter((product) => cart[product.id])
@@ -478,14 +536,29 @@ export default function DealerPage() {
 
   const chooseCountry = (countryName: string) => {
     setSelectedCountry(countryName);
+    setSelectedPlanType("all");
     setSelectedDays(null);
     showCatalogTop();
   };
 
   const returnToCountries = () => {
     setSelectedCountry("");
+    setSelectedPlanType("all");
     setSelectedDays(null);
     showCatalogTop();
+  };
+
+  // 已選天數在新的方案類型仍有方案就保留，否則重選
+  const choosePlanType = (planType: PlanTypeFilter) => {
+    setSelectedPlanType(planType);
+    setSelectedDays((days) =>
+      countryProducts.some(
+        (product) =>
+          product.validity_days === days && matchesPlanType(product, planType),
+      )
+        ? days
+        : null,
+    );
   };
 
   const changeQuantity = (id: string, delta: number) =>
@@ -924,6 +997,7 @@ export default function DealerPage() {
             commissions={referralCommissions}
             selectedCode={selectedReferralCode}
             selectedCountry={selectedCountry}
+            selectedPlanType={selectedPlanType}
             selectedDays={selectedDays}
             referralCodeDraft={referralCodeDraft}
             newCustomerDiscount={newCodeCustomerDiscount}
@@ -938,6 +1012,7 @@ export default function DealerPage() {
             onSelectCode={setSelectedReferralCode}
             onChooseCountry={chooseCountry}
             onReturn={returnToCountries}
+            onChoosePlanType={choosePlanType}
             onChooseDays={setSelectedDays}
           />
         )}
@@ -971,7 +1046,7 @@ export default function DealerPage() {
                     <p className="text-sm font-bold text-[#55d5ea]">代客販售</p>
                     <h2 className="mt-1 text-2xl font-black">選擇 eSIM 國家</h2>
                     <p className="mt-2 text-sm text-white/40">
-                      點選客戶要前往的國家，再選擇使用天數與方案。
+                      點選客戶要前往的國家，再選擇方案類型、天數與方案。
                     </p>
                   </div>
                   <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
@@ -1030,6 +1105,12 @@ export default function DealerPage() {
                       </h2>
                     </div>
                   </div>
+                  <PlanTypePicker
+                    products={countryProducts}
+                    value={selectedPlanType}
+                    activeClassName="border-[#ff4f73] bg-[#ff4f73] text-white"
+                    onChange={choosePlanType}
+                  />
                   <div className="py-6">
                     <h3 className="font-black">選擇使用天數</h3>
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -1059,44 +1140,51 @@ export default function DealerPage() {
                           共 {filteredProducts.length} 個方案
                         </span>
                       </div>
-                      <div className="divide-y divide-white/8 border-y border-white/10">
-                        {filteredProducts.map((product) => (
-                          <article
-                            key={product.id}
-                            className="grid gap-3 py-4 sm:grid-cols-[1fr_auto] sm:items-center"
-                          >
-                            <div>
-                              <p className="font-semibold">{product.name}</p>
-                              <p className="mt-1 text-sm text-white/40">
-                                {product.country} · {product.validity_days} 天
-                                {product.data_amount
-                                  ? ` · ${product.data_amount}`
-                                  : ""}
-                                {product.network_type ? ` · ${product.network_type}` : ""}
-                              </p>
-                              {product.carrier_names && <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/35"><span>電信業者：{product.carrier_names.replaceAll(' / ', '、')}</span>{productRequiresKyc(product.name, product.description) && <span className="rounded border border-amber-300/30 bg-amber-300/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">需實名認證</span>}</p>}
-                            </div>
-                            <div className="flex items-center justify-between gap-4 sm:justify-end">
-                              <div className="text-right">
-                                <p className="font-black text-[#55d5ea]">
-                                  {money(product.dealer_price)}
-                                </p>
-                                <p className="text-xs text-white/35">經銷價</p>
-                                <p className="text-xs text-white/25 line-through">
-                                  官網售價 {money(product.retail_price)}
-                                </p>
-                              </div>
-                              <button
-                                onClick={() => changeQuantity(product.id, 1)}
-                                title={`加入 ${product.name}`}
-                                className="grid size-10 place-items-center rounded-md bg-[#ff4f73]"
+                      {groupEsimPlans(filteredProducts).map((group) => (
+                        <section key={group.key} className="mb-7">
+                          <h4 className="mb-2 text-sm font-bold text-[#55d5ea]">
+                            {group.label}
+                          </h4>
+                          <div className="divide-y divide-white/8 border-y border-white/10">
+                            {group.plans.map((product) => (
+                              <article
+                                key={product.id}
+                                className="grid gap-3 py-4 sm:grid-cols-[1fr_auto] sm:items-center"
                               >
-                                <Plus size={20} />
-                              </button>
-                            </div>
-                          </article>
-                        ))}
-                      </div>
+                                <div>
+                                  <p className="font-semibold">{product.name}</p>
+                                  <p className="mt-1 text-sm text-white/40">
+                                    {product.country} · {product.validity_days} 天
+                                    {product.data_amount
+                                      ? ` · ${product.data_amount}`
+                                      : ""}
+                                    {product.network_type ? ` · ${product.network_type}` : ""}
+                                  </p>
+                                  {product.carrier_names && <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/35"><span>電信業者：{product.carrier_names.replaceAll(' / ', '、')}</span>{productRequiresKyc(product.name, product.description) && <span className="rounded border border-amber-300/30 bg-amber-300/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">需實名認證</span>}</p>}
+                                </div>
+                                <div className="flex items-center justify-between gap-4 sm:justify-end">
+                                  <div className="text-right">
+                                    <p className="font-black text-[#55d5ea]">
+                                      {money(product.dealer_price)}
+                                    </p>
+                                    <p className="text-xs text-white/35">經銷價</p>
+                                    <p className="text-xs text-white/25 line-through">
+                                      官網售價 {money(product.retail_price)}
+                                    </p>
+                                  </div>
+                                  <button
+                                    onClick={() => changeQuantity(product.id, 1)}
+                                    title={`加入 ${product.name}`}
+                                    className="grid size-10 place-items-center rounded-md bg-[#ff4f73]"
+                                  >
+                                    <Plus size={20} />
+                                  </button>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
+                        </section>
+                      ))}
                     </div>
                   )}
                 </>
@@ -1475,6 +1563,7 @@ function MultiReferralCatalog({
   commissions,
   selectedCode,
   selectedCountry,
+  selectedPlanType,
   selectedDays,
   referralCodeDraft,
   newCustomerDiscount,
@@ -1489,6 +1578,7 @@ function MultiReferralCatalog({
   onSelectCode,
   onChooseCountry,
   onReturn,
+  onChoosePlanType,
   onChooseDays,
 }: {
   dealer: Dealer;
@@ -1497,6 +1587,7 @@ function MultiReferralCatalog({
   commissions: ReferralCommission[];
   selectedCode: string;
   selectedCountry: string;
+  selectedPlanType: PlanTypeFilter;
   selectedDays: number | null;
   referralCodeDraft: string;
   newCustomerDiscount: string;
@@ -1515,24 +1606,29 @@ function MultiReferralCatalog({
   onSelectCode: (code: string) => void;
   onChooseCountry: (country: string) => void;
   onReturn: () => void;
+  onChoosePlanType: (planType: PlanTypeFilter) => void;
   onChooseDays: (days: number) => void;
 }) {
   const countries = Array.from(
     new Set(products.map((item) => item.country)),
   ).sort((a, b) => a.localeCompare(b, "zh-TW"));
+  const countryProducts = products.filter(
+    (item) => item.country === selectedCountry,
+  );
   const days = Array.from(
     new Set(
-      products
-        .filter((item) => item.country === selectedCountry)
+      countryProducts
+        .filter((item) => matchesPlanType(item, selectedPlanType))
         .map((item) => item.validity_days),
     ),
   ).sort((a, b) => a - b);
   const activeCode =
     codes.find((item) => item.code === selectedCode) || codes[0];
-  const filtered = products
+  const filtered = countryProducts
     .filter(
       (item) =>
-        item.country === selectedCountry && item.validity_days === selectedDays,
+        item.validity_days === selectedDays &&
+        matchesPlanType(item, selectedPlanType),
     )
     .map((product) => ({
       ...product,
@@ -1762,6 +1858,12 @@ function MultiReferralCatalog({
                 <h2 className="text-2xl font-black">{selectedCountry} eSIM</h2>
               </div>
             </div>
+            <PlanTypePicker
+              products={countryProducts}
+              value={selectedPlanType}
+              activeClassName="border-emerald-300 bg-emerald-300 text-black"
+              onChange={onChoosePlanType}
+            />
             <div className="py-6">
               <h3 className="font-black">選擇使用天數</h3>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -1782,31 +1884,40 @@ function MultiReferralCatalog({
                 請先選擇天數
               </div>
             ) : (
-              <div className="divide-y divide-white/8 border-y border-white/10">
-                {filtered.map((product) => (
-                  <article
-                    key={product.id}
-                    className="grid gap-3 py-4 sm:grid-cols-[1fr_auto] sm:items-center"
-                  >
-                    <div>
-                      <p className="font-semibold">{product.name}</p>
-                      <p className="mt-1 text-sm text-white/40">
-                        {product.country} · {product.validity_days} 天
-                        {product.data_amount ? ` · ${product.data_amount}` : ""}
-                        {product.network_type ? ` · ${product.network_type}` : ""}
-                      </p>
-                      {product.carrier_names && <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/35"><span>電信業者：{product.carrier_names.replaceAll(' / ', '、')}</span>{productRequiresKyc(product.name, product.description) && <span className="rounded border border-amber-300/30 bg-amber-300/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">需實名認證</span>}</p>}
-                      <p className="mt-1 text-xs text-white/30">
-                        官網售價 {money(product.retail_price)}
-                      </p>
+              <div>
+                {groupEsimPlans(filtered).map((group) => (
+                  <section key={group.key} className="mb-7">
+                    <h4 className="mb-2 text-sm font-bold text-emerald-300">
+                      {group.label}
+                    </h4>
+                    <div className="divide-y divide-white/8 border-y border-white/10">
+                      {group.plans.map((product) => (
+                        <article
+                          key={product.id}
+                          className="grid gap-3 py-4 sm:grid-cols-[1fr_auto] sm:items-center"
+                        >
+                          <div>
+                            <p className="font-semibold">{product.name}</p>
+                            <p className="mt-1 text-sm text-white/40">
+                              {product.country} · {product.validity_days} 天
+                              {product.data_amount ? ` · ${product.data_amount}` : ""}
+                              {product.network_type ? ` · ${product.network_type}` : ""}
+                            </p>
+                            {product.carrier_names && <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/35"><span>電信業者：{product.carrier_names.replaceAll(' / ', '、')}</span>{productRequiresKyc(product.name, product.description) && <span className="rounded border border-amber-300/30 bg-amber-300/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">需實名認證</span>}</p>}
+                            <p className="mt-1 text-xs text-white/30">
+                              官網售價 {money(product.retail_price)}
+                            </p>
+                          </div>
+                          <div className="sm:text-right">
+                            <p className="text-xs text-white/40">每張成交分潤</p>
+                            <p className="text-xl font-black text-emerald-300">
+                              {money(product.commission_amount || 0)}
+                            </p>
+                          </div>
+                        </article>
+                      ))}
                     </div>
-                    <div className="sm:text-right">
-                      <p className="text-xs text-white/40">每張成交分潤</p>
-                      <p className="text-xl font-black text-emerald-300">
-                        {money(product.commission_amount || 0)}
-                      </p>
-                    </div>
-                  </article>
+                  </section>
                 ))}
               </div>
             )}

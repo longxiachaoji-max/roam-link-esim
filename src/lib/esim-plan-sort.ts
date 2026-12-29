@@ -87,3 +87,43 @@ export function compareEsimPlanOrder(left: string, right: string) {
   return compareEsimPlanPriority(left, right)
     || normalizeLabel(left).localeCompare(normalizeLabel(right), 'zh-Hant', { numeric: true });
 }
+
+export type EsimBillingType = 'daily' | 'metered';
+
+export interface GroupableEsimPlan {
+  id: string;
+  name: string;
+  data_amount: string | null;
+  validity_days: number;
+  retail_price: number;
+}
+
+const PLAN_GROUPS = [
+  { key: 'local-daily', label: '本地計日方案' },
+  { key: 'local-metered', label: '本地計量方案' },
+  { key: 'roaming-daily', label: '漫遊計日方案' },
+  { key: 'roaming-metered', label: '漫遊計量方案' }
+] as const;
+
+// 吃到飽按天數計價，歸在計日；其餘非每日型都算計量
+export function getEsimBillingType(plan: Pick<GroupableEsimPlan, 'name' | 'data_amount'>): EsimBillingType {
+  let { type } = getEsimPlanSortKey(plan.data_amount || '');
+  if (type === 'other') type = getEsimPlanSortKey(plan.name).type;
+  return type === 'metered' || type === 'other' ? 'metered' : 'daily';
+}
+
+function isLocalNetworkPlan(plan: Pick<GroupableEsimPlan, 'name' | 'data_amount'>) {
+  return `${plan.name} ${plan.data_amount || ''}`.includes('本地網路');
+}
+
+// 依「本地計日、本地計量、漫遊計日、漫遊計量」分組；組內吃到飽在前，再依流量由大到小
+export function groupEsimPlans<T extends GroupableEsimPlan>(plans: T[]) {
+  return PLAN_GROUPS.map(group => ({
+    ...group,
+    plans: plans
+      .filter(plan => `${isLocalNetworkPlan(plan) ? 'local' : 'roaming'}-${getEsimBillingType(plan)}` === group.key)
+      .sort((a, b) => compareEsimPlanPriority(a.data_amount || a.name, b.data_amount || b.name)
+        || a.retail_price - b.retail_price
+        || a.id.localeCompare(b.id))
+  })).filter(group => group.plans.length > 0);
+}
